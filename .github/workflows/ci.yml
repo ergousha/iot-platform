@@ -92,6 +92,8 @@ jobs:
         run: tflint --version
 
       - name: Init TFLint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # plugin downloads (rate limit)
         run: tflint --init
 
       - name: Run TFLint
