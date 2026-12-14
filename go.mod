@@ -2,7 +2,7 @@ module github.com/ergousha/iot-platform-infra
 
 go 1.26.5
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/aws/aws-lambda-go v1.55.1
