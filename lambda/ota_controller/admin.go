@@ -18,9 +18,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iot"
 	iottypes "github.com/aws/aws-sdk-go-v2/service/iot/types"
+	"github.com/aws/aws-sdk-go-v2/service/iotdataplane"
+	iotdatatypes "github.com/aws/aws-sdk-go-v2/service/iotdataplane/types"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 )
+
+const maxDesiredShadowBytes = 8 * 1024 // AWS IoT shadow document limit
 
 var thingNamePattern = regexp.MustCompile(`^[A-Za-z0-9_:-]{1,128}$`)
 
@@ -57,7 +61,7 @@ func (c Caller) String() string {
 }
 
 // readOnly actions are open to viewers.
-func (o Override) readOnly() bool { return o.Action == "status" }
+func (o Override) readOnly() bool { return o.Action == "status" || o.Action == "shadow-get" }
 
 // allowed: a viewer-role caller may only read. Every other principal that
 // passed AWS_IAM auth holds lambda:InvokeFunctionUrl on this function, which
@@ -67,7 +71,7 @@ func (a *App) allowed(c Caller, o Override) error {
 		return errors.New("unauthenticated caller")
 	}
 	if slices.Contains(a.cfg.ViewerRoles, c.role()) && !o.readOnly() {
-		return fmt.Errorf("role %s may only read (status)", c.role())
+		return fmt.Errorf("role %s may only read (status, shadow-get)", c.role())
 	}
 	return nil
 }
@@ -296,6 +300,57 @@ func (a *App) guardReset(ctx context.Context, by string) (Result, error) {
 		"The guard was reset: "+strings.Join(log, "; ")+". Devices reconnect on their next retry. "+
 			"Previous state: "+truncate(before, 1500)+
 			"\n\nA budget already over its limit this month trips the kill switch again only at 150 %.", by)
+}
+
+// getProductShadow reads a device's product-specific named shadow (never the
+// `platform` shadow). Returns an empty Shadow when the device has none yet.
+func (a *App) getProductShadow(ctx context.Context, p ProductConfig, o Override) (Result, error) {
+	if err := a.productThing(ctx, p, o.Thing); err != nil {
+		return Result{}, err
+	}
+	out, err := a.shadow.GetThingShadow(ctx, &iotdataplane.GetThingShadowInput{
+		ThingName:  aws.String(o.Thing),
+		ShadowName: aws.String(p.ShadowName),
+	})
+	if err != nil {
+		var missing *iotdatatypes.ResourceNotFoundException
+		if errors.As(err, &missing) {
+			return Result{OK: true}, nil
+		}
+		return Result{}, fmt.Errorf("reading the %s shadow of %s: %w", p.ShadowName, o.Thing, err)
+	}
+	return Result{OK: true, Shadow: json.RawMessage(out.Payload)}, nil
+}
+
+// setProductShadow merges o.Desired into a device's product-specific named
+// shadow. Owner-only (enforced by allowed).
+func (a *App) setProductShadow(ctx context.Context, p ProductConfig, o Override) (Result, error) {
+	if err := a.productThing(ctx, p, o.Thing); err != nil {
+		return Result{}, err
+	}
+	if len(o.Desired) == 0 || len(o.Desired) > maxDesiredShadowBytes {
+		return Result{}, fmt.Errorf("desired state must be a JSON object up to %d bytes", maxDesiredShadowBytes)
+	}
+	var desired map[string]any
+	if err := json.Unmarshal(o.Desired, &desired); err != nil || desired == nil {
+		return Result{}, errors.New("desired state must be a JSON object")
+	}
+	payload, err := json.Marshal(map[string]any{"state": map[string]any{"desired": desired}})
+	if err != nil {
+		return Result{}, err
+	}
+	if len(payload) > maxDesiredShadowBytes {
+		return Result{}, fmt.Errorf("shadow update payload exceeds %d bytes", maxDesiredShadowBytes)
+	}
+	if _, err := a.shadow.UpdateThingShadow(ctx, &iotdataplane.UpdateThingShadowInput{
+		ThingName:  aws.String(o.Thing),
+		ShadowName: aws.String(p.ShadowName),
+		Payload:    payload,
+	}); err != nil {
+		return Result{}, fmt.Errorf("updating the %s shadow of %s: %w", p.ShadowName, o.Thing, err)
+	}
+	slog.Info("Shadow desired updated", "product", p.ID, "shadow", p.ShadowName, "thing", o.Thing, "by", o.by)
+	return Result{OK: true, Log: []string{"desired state merged into the shadow; the device applies it on its next delta"}}, nil
 }
 
 // pause sleeps between retries; tests replace it.

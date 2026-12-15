@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -8,7 +9,7 @@ import (
 
 // Override is an owner command: from scripts/ota.sh (direct invoke) or the
 // AWS_IAM Function URL (the portal). Through the URL, the portal's viewer
-// role may only send status.
+// role may only send read-only actions (status, shadow-get).
 type Override struct {
 	Action  string `json:"action"`
 	Product string `json:"product"`
@@ -16,6 +17,8 @@ type Override struct {
 	Thing   string `json:"thing,omitempty"`
 	// Confirm repeats the thing name for decommission.
 	Confirm string `json:"confirm,omitempty"`
+	// Desired is a JSON object merged into a product shadow's desired state (shadow-set).
+	Desired json.RawMessage `json:"desired,omitempty"`
 
 	// by names a Function URL caller (set by the handler, never decoded).
 	by string

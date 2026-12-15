@@ -1,7 +1,9 @@
 // AWS access with the signed-in user's identity-pool credentials: direct
 // SigV4 reads (every API used here answers CORS preflights), the
-// owner's two direct writes (product shadow desired state, canary/excluded
-// membership), and the OTA controller's Function URL for everything else.
+// owner's direct group-membership writes (canary/excluded), and the OTA
+// controller's Function URL for everything else (including product shadow
+// reads and writes, since Cognito identities cannot call the IoT data plane
+// without per-identity IoT policies).
 
 import { Sha256 } from "@aws-crypto/sha256-js";
 import { CloudTrailClient, LookupEventsCommand, type Event as TrailEvent } from "@aws-sdk/client-cloudtrail";
@@ -16,7 +18,6 @@ import {
   ListThingsInThingGroupCommand,
   UpdateThingGroupsForThingCommand,
 } from "@aws-sdk/client-iot";
-import { GetThingShadowCommand, IoTDataPlaneClient, UpdateThingShadowCommand } from "@aws-sdk/client-iot-data-plane";
 import { GetParameterCommand, ParameterNotFound, SSMClient } from "@aws-sdk/client-ssm";
 import { fromCognitoIdentityPool } from "@aws-sdk/credential-provider-cognito-identity";
 import { HttpRequest } from "@smithy/protocol-http";
@@ -47,7 +48,6 @@ export interface Clients {
   cfg: Config;
   credentials: Provider;
   iot: IoTClient;
-  iotData: IoTDataPlaneClient;
   ddb: DynamoDBClient;
   ssm: SSMClient;
   cw: CloudWatchClient;
@@ -69,7 +69,6 @@ export function clients(cfg: Config, idToken: string): Clients {
     cfg,
     credentials,
     iot: new IoTClient(base),
-    iotData: new IoTDataPlaneClient({ ...base, endpoint: `https://${cfg.iotDataEndpoint}` }),
     ddb: new DynamoDBClient(base),
     ssm: new SSMClient(base),
     cw: new CloudWatchClient(base),
@@ -85,6 +84,7 @@ export interface ControllerResult {
   plan?: string;
   log?: string[];
   status?: unknown;
+  shadow?: unknown;
 }
 
 export interface Override {
@@ -93,6 +93,7 @@ export interface Override {
   version?: string;
   thing?: string;
   confirm?: string;
+  desired?: Record<string, unknown>;
 }
 
 /** controller POSTs an override to the AWS_IAM Function URL, SigV4-signed. */
@@ -186,15 +187,10 @@ export async function guardAlarms(c: Clients): Promise<MetricAlarm[]> {
   return out.MetricAlarms ?? [];
 }
 
-/** shadow reads a named shadow; undefined when the device has none. */
-export async function shadow(c: Clients, thing: string, name: string): Promise<unknown> {
-  try {
-    const out = await c.iotData.send(new GetThingShadowCommand({ thingName: thing, shadowName: name }));
-    return JSON.parse(new TextDecoder().decode(out.payload));
-  } catch (e) {
-    if ((e as { name?: string }).name === "ResourceNotFoundException") return undefined;
-    throw e;
-  }
+/** shadow reads a product's named shadow through the controller; undefined when the device has none. */
+export async function shadow(c: Clients, product: string, thing: string): Promise<unknown> {
+  const r = await controller(c, { action: "shadow-get", product, thing });
+  return r.shadow;
 }
 
 export async function executions(c: Clients, thing: string): Promise<JobExecutionSummaryForThing[]> {
@@ -239,10 +235,9 @@ export async function sessionEvents(c: Clients, accessKeyId: string): Promise<Tr
 
 // ---- the owner's direct writes ----------------------------------------------
 
-/** setDesired sets desired state on the product's own named shadow. */
+/** setDesired sets desired state on the product's own named shadow through the controller. */
 export async function setDesired(c: Clients, p: ProductConfig, thing: string, desired: Record<string, unknown>): Promise<void> {
-  const payload = new TextEncoder().encode(JSON.stringify({ state: { desired } }));
-  await c.iotData.send(new UpdateThingShadowCommand({ thingName: thing, shadowName: p.shadow, payload }));
+  await controller(c, { action: "shadow-set", product: p.id, thing, desired });
 }
 
 export async function moveThing(c: Clients, thing: string, add: string[], remove: string[]): Promise<void> {

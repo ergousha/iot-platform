@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iot"
 	iottypes "github.com/aws/aws-sdk-go-v2/service/iot/types"
+	"github.com/aws/aws-sdk-go-v2/service/iotdataplane"
+	iotdatatypes "github.com/aws/aws-sdk-go-v2/service/iotdataplane/types"
 )
 
 // adminIoT models group membership, thing principals and the deny policy.
@@ -136,6 +138,7 @@ func TestFunctionURLViewerMayOnlyRead(t *testing.T) {
 		`{"action":"hold","product":"vaktus"}`,
 		`{"action":"guard-reset"}`,
 		`{"action":"quarantine","product":"vaktus","thing":"AAAAAAAAAAAA"}`,
+		`{"action":"shadow-set","product":"vaktus","thing":"AAAAAAAAAAAA","desired":{"config":{"language":"en"}}}`,
 	} {
 		r, err := a.Handle(context.Background(), urlEvent(t, viewerARN, body))
 		resp := r.(events.LambdaFunctionURLResponse)
@@ -152,6 +155,9 @@ func TestFunctionURLViewerMayOnlyRead(t *testing.T) {
 	}
 	if err := a.allowed(Caller{UserARN: viewerARN}, Override{Action: "status"}); err != nil {
 		t.Errorf("viewer status: %v", err)
+	}
+	if err := a.allowed(Caller{UserARN: viewerARN}, Override{Action: "shadow-get"}); err != nil {
+		t.Errorf("viewer shadow-get: %v", err)
 	}
 	owner := Caller{UserARN: "arn:aws:sts::111122223333:assumed-role/esp32-ztp-portal-owner/CognitoIdentityCredentials"}
 	if err := a.allowed(owner, Override{Action: "decommission"}); err != nil {
@@ -286,4 +292,76 @@ type tripDuringReset struct {
 func (f *tripDuringReset) EnableTopicRule(ctx context.Context, in *iot.EnableTopicRuleInput, o ...func(*iot.Options)) (*iot.EnableTopicRuleOutput, error) {
 	f.ssm.params["/guard"] = `{"tripped":true,"scope":"fleet"}`
 	return f.adminIoT.EnableTopicRule(ctx, in, o...)
+}
+
+type fakeShadowStore struct {
+	docs    map[string][]byte // "thing/shadow" -> payload
+	updates []string
+}
+
+func (f *fakeShadowStore) GetThingShadow(_ context.Context, in *iotdataplane.GetThingShadowInput, _ ...func(*iotdataplane.Options)) (*iotdataplane.GetThingShadowOutput, error) {
+	key := aws.ToString(in.ThingName) + "/" + aws.ToString(in.ShadowName)
+	b, ok := f.docs[key]
+	if !ok {
+		return nil, &iotdatatypes.ResourceNotFoundException{Message: aws.String("not found")}
+	}
+	return &iotdataplane.GetThingShadowOutput{Payload: b}, nil
+}
+
+func (f *fakeShadowStore) UpdateThingShadow(_ context.Context, in *iotdataplane.UpdateThingShadowInput, _ ...func(*iotdataplane.Options)) (*iotdataplane.UpdateThingShadowOutput, error) {
+	key := aws.ToString(in.ThingName) + "/" + aws.ToString(in.ShadowName)
+	f.docs[key] = append([]byte(nil), in.Payload...)
+	f.updates = append(f.updates, key)
+	return &iotdataplane.UpdateThingShadowOutput{Payload: in.Payload}, nil
+}
+
+func TestProductShadowGetAndSet(t *testing.T) {
+	a, _, _, _ := adminApp()
+	sh := &fakeShadowStore{
+		docs: map[string][]byte{
+			"38182B8456F4/vaktus": []byte(`{"state":{"reported":{"fw":"0.12.0"}}}`),
+		},
+	}
+	a.shadow = sh
+
+	// Viewer can read an existing product shadow via Function URL.
+	raw, err := a.Handle(context.Background(), urlEvent(t, viewerARN, `{"action":"shadow-get","product":"vaktus","thing":"38182B8456F4"}`))
+	resp := raw.(events.LambdaFunctionURLResponse)
+	if err != nil || resp.StatusCode != 200 || !strings.Contains(resp.Body, `"fw":"0.12.0"`) {
+		t.Fatalf("viewer shadow-get: %d %s %v", resp.StatusCode, resp.Body, err)
+	}
+
+	// Missing shadow returns ok:true with no shadow field.
+	r := a.override(context.Background(), Override{Action: "shadow-get", Product: "vaktus", Thing: "AAAAAAAAAAAA"})
+	if !r.OK || len(r.Shadow) != 0 {
+		t.Fatalf("missing shadow: %+v", r)
+	}
+
+	// Foreign thing is refused.
+	r = a.override(context.Background(), Override{Action: "shadow-get", Product: "vaktus", Thing: "28848553144F"})
+	if r.OK || !strings.Contains(r.Error, "not a vaktus device") {
+		t.Fatalf("foreign shadow-get: %+v", r)
+	}
+
+	// Owner can update desired state on the product's named shadow.
+	ownerARN := "arn:aws:sts::111122223333:assumed-role/esp32-ztp-portal-owner/CognitoIdentityCredentials"
+	raw, err = a.Handle(context.Background(), urlEvent(t, ownerARN, `{"action":"shadow-set","product":"vaktus","thing":"38182B8456F4","desired":{"config":{"language":"en"}}}`))
+	resp = raw.(events.LambdaFunctionURLResponse)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("owner shadow-set: %d %s %v", resp.StatusCode, resp.Body, err)
+	}
+	if !slices.Equal(sh.updates, []string{"38182B8456F4/vaktus"}) {
+		t.Errorf("updates %v", sh.updates)
+	}
+	if !strings.Contains(string(sh.docs["38182B8456F4/vaktus"]), `"desired":{"config":{"language":"en"}}`) {
+		t.Errorf("stored payload: %s", sh.docs["38182B8456F4/vaktus"])
+	}
+
+	// Non-object or oversized desired state is rejected.
+	for _, bad := range []json.RawMessage{json.RawMessage(`[]`), json.RawMessage(`null`), json.RawMessage(`"str"`)} {
+		r = a.override(context.Background(), Override{Action: "shadow-set", Product: "vaktus", Thing: "38182B8456F4", Desired: bad})
+		if r.OK || !strings.Contains(r.Error, "JSON object") {
+			t.Errorf("bad desired %s: %+v", bad, r)
+		}
+	}
 }

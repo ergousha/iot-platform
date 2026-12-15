@@ -60,9 +60,10 @@ type IoTAPI interface {
 	EnableTopicRule(context.Context, *iot.EnableTopicRuleInput, ...func(*iot.Options)) (*iot.EnableTopicRuleOutput, error)
 }
 
-// ShadowAPI reads device shadows.
+// ShadowAPI reads and updates device shadows.
 type ShadowAPI interface {
 	GetThingShadow(context.Context, *iotdataplane.GetThingShadowInput, ...func(*iotdataplane.Options)) (*iotdataplane.GetThingShadowOutput, error)
+	UpdateThingShadow(context.Context, *iotdataplane.UpdateThingShadowInput, ...func(*iotdataplane.Options)) (*iotdataplane.UpdateThingShadowOutput, error)
 }
 
 // S3API reads releases.

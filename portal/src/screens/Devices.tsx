@@ -211,14 +211,14 @@ function DeviceDetail({ row }: { row: Row }) {
     overview && !(overview.registry instanceof Error) ? overview.registry.find((r) => r.thing === row.thing) : undefined;
 
   const { thing } = row;
-  const shadowName = row.product.shadow;
+  const productId = row.product.id;
   const fetchDetail = useCallback(
     () =>
       load(async () => {
-        const [s, e] = await Promise.all([shadow(c, thing, shadowName), executions(c, thing)]);
+        const [s, e] = await Promise.all([shadow(c, productId, thing), executions(c, thing)]);
         return { shadow: s, executions: e };
       }),
-    [c, thing, shadowName, load],
+    [c, productId, thing, load],
   );
   // Once per selected device (the component is keyed by it).
   useEffect(() => void fetchDetail(), [fetchDetail]);
