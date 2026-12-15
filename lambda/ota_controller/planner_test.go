@@ -27,6 +27,7 @@ var vaktus = ProductConfig{
 	Excluded:   Group{Name: "esp32-ztp-vaktus-excluded", ARN: "arn:aws:iot:eu-central-1:1:thinggroup/esp32-ztp-vaktus-excluded"},
 	Repository: "ergousha/esp32-display-vaktus-salat-rust",
 	SoakHours:  24,
+	ShadowName: "vaktus",
 }
 
 // shadowOn: a device that runs fw, booted once since the update, accepts

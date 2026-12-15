@@ -178,6 +178,14 @@ data "aws_iam_policy_document" "ota_controller" {
     resources = ["${local.iot_arn}:thing/*"]
   }
 
+  # Owner action (the portal): set desired state on each product's own named
+  # shadow; never the `platform` shadow, which only devices report.
+  statement {
+    sid       = "ProductShadows"
+    actions   = ["iot:UpdateThingShadow"]
+    resources = [for p in local.products : "${local.iot_arn}:thing/*/${p.shadow_name}"]
+  }
+
   # The claim lifecycle and certificate hygiene. The code only ever touches
   # targets of the claim policy and certificates attached to no thing (or
   # superseded on a re-enrolled thing).
@@ -272,6 +280,7 @@ resource "aws_lambda_function" "ota_controller" {
           excluded_group_arn = aws_iot_thing_group.excluded[id].arn
           repository         = p.github_repository
           soak_hours         = p.soak_hours
+          shadow_name        = p.shadow_name
         }
       })
       REGISTRY_TABLE                   = aws_dynamodb_table.device_registry.name

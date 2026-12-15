@@ -12,7 +12,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 )
 
-var productIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]{1,15}$`)
+var (
+	productIDPattern  = regexp.MustCompile(`^[a-z][a-z0-9]{1,15}$`)
+	shadowNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
 
 // Group is an IoT thing group.
 type Group struct {
@@ -31,6 +34,8 @@ type ProductConfig struct {
 	Repository string
 	// SoakHours is the default soak; the fleet attribute soak_hours wins.
 	SoakHours int
+	// ShadowName is the product's own named shadow (never "platform").
+	ShadowName string
 }
 
 // Config is the Lambda's environment. Terraform holds every default; a
@@ -92,6 +97,7 @@ type productJSON struct {
 	ExcludedGroupARN string `json:"excluded_group_arn"`
 	Repository       string `json:"repository"`
 	SoakHours        int    `json:"soak_hours"`
+	ShadowName       string `json:"shadow_name"`
 }
 
 type envParser struct {
@@ -219,10 +225,12 @@ func loadConfig(getenv func(string) string) (Config, error) {
 				p.errs = append(p.errs, fmt.Errorf("PRODUCTS[%s]: repository must be owner/name", id))
 			case pj.SoakHours < 0 || pj.SoakHours > 168:
 				p.errs = append(p.errs, fmt.Errorf("PRODUCTS[%s]: soak_hours must be 0-168", id))
+			case !shadowNamePattern.MatchString(pj.ShadowName) || pj.ShadowName == "platform":
+				p.errs = append(p.errs, fmt.Errorf("PRODUCTS[%s]: shadow_name must be a named shadow other than platform", id))
 			}
 			c.Products[id] = ProductConfig{
 				ID: id, Fleet: fleet, Canary: canary, Excluded: excluded,
-				Repository: pj.Repository, SoakHours: pj.SoakHours,
+				Repository: pj.Repository, SoakHours: pj.SoakHours, ShadowName: pj.ShadowName,
 			}
 		}
 	}

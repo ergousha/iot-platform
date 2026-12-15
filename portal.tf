@@ -7,12 +7,12 @@
 # pool turns the ID token into short-lived credentials of one of two roles,
 # chosen by the user's Cognito group:
 #
-#   owner   reads everything, sets desired state on product shadows, moves
-#           devices between their product's fleet, canary and excluded
-#           groups, reads CloudTrail, and sends every other change through
+#   owner   reads everything, moves devices between their product's fleet,
+#           canary and excluded groups, reads CloudTrail, and sends every
+#           other change (including product shadow desired state) through
 #           the OTA controller's AWS_IAM Function URL;
 #   viewer  reads (family, installer); the controller answers its Function
-#           URL calls with status only.
+#           URL calls with read-only actions (status, shadow-get) only.
 #
 # No browser role can touch certificates, the claim, templates, the registry
 # or jobs. A user in neither group gets no credentials at all (ambiguous role
@@ -618,7 +618,6 @@ data "aws_iam_policy_document" "portal_read" {
       "iot:DescribeThing", "iot:ListThingGroupsForThing", "iot:ListThingPrincipals",
       "iot:DescribeThingGroup", "iot:ListThingsInThingGroup",
       "iot:DescribeJob", "iot:ListJobExecutionsForJob", "iot:ListJobExecutionsForThing", "iot:DescribeJobExecution",
-      "iot:GetThingShadow", "iot:ListNamedShadowsForThing",
     ]
     resources = [
       "${local.iot_arn}:thing/*",
@@ -718,15 +717,9 @@ data "aws_iam_policy_document" "portal_owner" {
     resources = ["*"]
   }
 
-  # Desired state on each product's own named shadow; never the `platform`
-  # shadow, which only devices report.
-  statement {
-    sid       = "ProductShadows"
-    actions   = ["iot:UpdateThingShadow"]
-    resources = [for p in local.products : "${local.iot_arn}:thing/*/${p.shadow_name}"]
-  }
-
-  # Canary and excluded toggles. Quarantine goes through the controller.
+  # Canary and excluded toggles. Quarantine and product shadow writes go
+  # through the controller (Cognito identities cannot call the IoT data plane
+  # without per-identity IoT policies).
   statement {
     sid     = "Membership"
     actions = ["iot:UpdateThingGroupsForThing"]

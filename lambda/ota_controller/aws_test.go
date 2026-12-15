@@ -547,7 +547,7 @@ func TestLoadConfig(t *testing.T) {
 		"RESTORE_RULES": `["r"]`, "VIEWER_ROLES": `[]`,
 		"CLOUDFRONT_DISTRIBUTIONS": `{"firmware":"arn:aws:cloudfront::1:distribution/E1"}`,
 		"PRODUCTS": `{"vaktus":{"fleet_group_arn":"` + vaktus.Fleet.ARN + `","canary_group_arn":"` + vaktus.Canary.ARN +
-			`","excluded_group_arn":"` + vaktus.Excluded.ARN + `","repository":"ergousha/x","soak_hours":24}}`,
+			`","excluded_group_arn":"` + vaktus.Excluded.ARN + `","repository":"ergousha/x","soak_hours":24,"shadow_name":"vaktus"}}`,
 	}
 	c, err := loadConfig(func(k string) string { return env[k] })
 	if err != nil {

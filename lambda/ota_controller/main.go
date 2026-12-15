@@ -78,11 +78,12 @@ type event struct {
 
 // Result is the answer to an override or a tick.
 type Result struct {
-	OK     bool     `json:"ok"`
-	Error  string   `json:"error,omitempty"`
-	Plan   string   `json:"plan,omitempty"`
-	Log    []string `json:"log,omitempty"`
-	Status any      `json:"status,omitempty"`
+	OK     bool            `json:"ok"`
+	Error  string          `json:"error,omitempty"`
+	Plan   string          `json:"plan,omitempty"`
+	Log    []string        `json:"log,omitempty"`
+	Status any             `json:"status,omitempty"`
+	Shadow json.RawMessage `json:"shadow,omitempty"`
 }
 
 // Handle dispatches one invocation. Asynchronous triggers (the schedule, S3)
@@ -291,6 +292,10 @@ func (a *App) override(ctx context.Context, o Override) Result {
 		return done(a.quarantine(ctx, p, o))
 	case "decommission":
 		return done(a.decommission(ctx, p, o))
+	case "shadow-get":
+		return done(a.getProductShadow(ctx, p, o))
+	case "shadow-set":
+		return done(a.setProductShadow(ctx, p, o))
 	}
 	if o.createsJobs() {
 		guard, err := a.guard(ctx)
