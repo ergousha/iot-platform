@@ -302,7 +302,17 @@ button {
   font-weight: 500;
   line-height: 1.4;
 }
-button:hover:not(:disabled) {
+select {
+  padding: 5px 30px 5px 10px;
+  cursor: pointer;
+}
+textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+button:hover:where(:not(:disabled)) {
   background: var(--hover);
 }
 button:focus-visible,
@@ -341,16 +351,6 @@ button.link {
 button.link:hover:not(:disabled) {
   background: none;
   text-decoration: underline;
-}
-select {
-  padding: 5px 30px 5px 10px;
-  cursor: pointer;
-}
-textarea {
-  width: 100%;
-  padding: 8px 10px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13px;
 }
 label.field {
   display: inline-flex;
@@ -734,12 +734,12 @@ details > summary {
   vertical-align: middle;
   flex: none;
 }
+th .tip-icon {
+  margin-left: 5px;
+}
 .tip-icon:hover:not(:disabled) {
   background: var(--hover);
   color: var(--fg);
-}
-th .tip-icon {
-  margin-left: 5px;
 }
 
 [data-tip] {
