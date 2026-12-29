@@ -302,7 +302,10 @@ resource "aws_lambda_function" "ota_controller" {
       DENY_POLICY                      = aws_iot_policy.guard_deny_all.name
       RESTORE_RULES                    = jsonencode(local.guard_restore_rules)
       VIEWER_ROLES                     = jsonencode([local.portal_viewer_role_name])
-      CLOUDFRONT_DISTRIBUTIONS         = jsonencode({ for name, d in local.cloudfront_distributions : name => d.arn })
+      CLOUDFRONT_DISTRIBUTIONS = jsonencode(merge(
+        { for name, d in local.cloudfront_distributions : name => d.arn },
+        var.product_cloudfront_distributions,
+      ))
     }
   }
 
