@@ -519,6 +519,66 @@ resource "aws_cognito_managed_login_branding" "portal" {
   depends_on = [aws_cognito_user_pool_domain.portal]
 }
 
+# Dedicated PKCE public client for the gateway product web SPA (its own
+# CloudFront origin, reusing this User Pool, TOTP MFA, and owner/viewer groups).
+resource "aws_cognito_user_pool_client" "gateway_web" {
+  for_each = var.gateway_web_origin != "" ? toset(["gateway"]) : toset([])
+
+  name         = "${var.project_name}-gateway-web"
+  user_pool_id = aws_cognito_user_pool.portal.id
+
+  generate_secret                      = false
+  allowed_oauth_flows_user_pool_client = true
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid"]
+  supported_identity_providers         = ["COGNITO"]
+  callback_urls                        = ["${var.gateway_web_origin}/"]
+  logout_urls                          = ["${var.gateway_web_origin}/"]
+  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH"]
+
+  enable_token_revocation       = true
+  prevent_user_existence_errors = "ENABLED"
+
+  access_token_validity  = 60
+  id_token_validity      = 60
+  refresh_token_validity = 12
+  auth_session_validity  = 3
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "hours"
+  }
+}
+
+resource "aws_cognito_managed_login_branding" "gateway_web" {
+  for_each = aws_cognito_user_pool_client.gateway_web
+
+  user_pool_id = aws_cognito_user_pool.portal.id
+  client_id    = each.value.id
+  settings     = jsonencode(local.portal_branding_settings)
+
+  asset {
+    category   = "PAGE_HEADER_LOGO"
+    color_mode = "LIGHT"
+    extension  = "PNG"
+    bytes      = filebase64("${path.module}/portal/branding/header-logo-light.png")
+  }
+  asset {
+    category   = "PAGE_HEADER_LOGO"
+    color_mode = "DARK"
+    extension  = "PNG"
+    bytes      = filebase64("${path.module}/portal/branding/header-logo-dark.png")
+  }
+  asset {
+    category   = "FAVICON_ICO"
+    color_mode = "DYNAMIC"
+    extension  = "ICO"
+    bytes      = filebase64("${path.module}/portal/public/favicon.ico")
+  }
+
+  depends_on = [aws_cognito_user_pool_domain.portal]
+}
+
 # The group decides the role: the ID token carries cognito:preferred_role.
 resource "aws_cognito_user_group" "portal" {
   for_each = {
@@ -546,6 +606,15 @@ resource "aws_cognito_identity_pool" "portal" {
     provider_name           = aws_cognito_user_pool.portal.endpoint
     server_side_token_check = true # a revoked or signed-out token gets nothing
   }
+
+  dynamic "cognito_identity_providers" {
+    for_each = aws_cognito_user_pool_client.gateway_web
+    content {
+      client_id               = cognito_identity_providers.value.id
+      provider_name           = aws_cognito_user_pool.portal.endpoint
+      server_side_token_check = true
+    }
+  }
 }
 
 resource "aws_cognito_identity_pool_roles_attachment" "portal" {
@@ -561,6 +630,15 @@ resource "aws_cognito_identity_pool_roles_attachment" "portal" {
     identity_provider         = "${aws_cognito_user_pool.portal.endpoint}:${aws_cognito_user_pool_client.portal.id}"
     type                      = "Token"
     ambiguous_role_resolution = "Deny"
+  }
+
+  dynamic "role_mapping" {
+    for_each = aws_cognito_user_pool_client.gateway_web
+    content {
+      identity_provider         = "${aws_cognito_user_pool.portal.endpoint}:${role_mapping.value.id}"
+      type                      = "Token"
+      ambiguous_role_resolution = "Deny"
+    }
   }
 }
 
@@ -694,6 +772,31 @@ data "aws_iam_policy_document" "portal_read" {
     sid       = "ControllerViaURLOnly"
     actions   = ["lambda:InvokeFunction"]
     resources = [aws_lambda_function.ota_controller.arn]
+    condition {
+      test     = "Bool"
+      variable = "lambda:InvokedViaFunctionUrl"
+      values   = ["true"]
+    }
+  }
+
+  # Gateway product config API Function URL. Both owner and viewer roles may
+  # call the AWS_IAM Function URL; gateway-api checks OWNER_ROLES / VIEWER_ROLES
+  # to restrict viewer to read-only routes. Direct InvokeFunction is denied.
+  statement {
+    sid       = "GatewayApiURL"
+    actions   = ["lambda:InvokeFunctionUrl"]
+    resources = ["arn:aws:lambda:${local.region}:${data.aws_caller_identity.current.account_id}:function:gateway-api"]
+    condition {
+      test     = "StringEquals"
+      variable = "lambda:FunctionUrlAuthType"
+      values   = ["AWS_IAM"]
+    }
+  }
+
+  statement {
+    sid       = "GatewayApiViaURLOnly"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${local.region}:${data.aws_caller_identity.current.account_id}:function:gateway-api"]
     condition {
       test     = "Bool"
       variable = "lambda:InvokedViaFunctionUrl"

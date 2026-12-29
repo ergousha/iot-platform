@@ -41,3 +41,24 @@ resource "aws_ssm_parameter" "product_platform" {
     log_retention_days = var.log_retention_days
   })
 }
+
+# ---------------------------------------------------------------------------
+# Portal Cognito public facts (/iot-platform/portal/auth): read by product
+# cloud/ roots that reuse the platform User Pool and Identity Pool on their
+# own CloudFront origin, without reading this state directly.
+# ---------------------------------------------------------------------------
+resource "aws_ssm_parameter" "portal_auth" {
+  name        = "/iot-platform/portal/auth"
+  type        = "String"
+  description = "Public Cognito auth facts of the platform portal (JSON) for product web/ roots."
+  value = jsonencode({
+    region                = data.aws_region.current.region
+    user_pool_id          = aws_cognito_user_pool.portal.id
+    user_pool_endpoint    = aws_cognito_user_pool.portal.endpoint
+    auth_origin           = local.portal_auth_origin
+    identity_pool_id      = aws_cognito_identity_pool.portal.id
+    owner_role_name       = local.portal_owner_role_name
+    viewer_role_name      = local.portal_viewer_role_name
+    gateway_web_client_id = try(aws_cognito_user_pool_client.gateway_web["gateway"].id, "")
+  })
+}

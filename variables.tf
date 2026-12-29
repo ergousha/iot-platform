@@ -176,3 +176,32 @@ variable "portal_domain_prefix" {
     error_message = "Lower-case letters, digits and hyphens, at most 63 characters."
   }
 }
+
+# ---------------------------------------------------------------------------
+# Product web apps reusing the platform Cognito pool & hourly CloudFront
+# Free-plan checks (portal.tf, ota_controller.tf).
+# ---------------------------------------------------------------------------
+variable "gateway_web_origin" {
+  description = "CloudFront origin of the gateway web SPA (https://<dist>.cloudfront.net, no trailing slash). Empty until gateway's cloud/ root has created its distribution; once set, creates the esp32-ztp-gateway-web Cognito app client and identity-pool mapping."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.gateway_web_origin == "" || (startswith(var.gateway_web_origin, "https://") && !endswith(var.gateway_web_origin, "/"))
+    error_message = "Must be empty or an https:// origin without a trailing slash."
+  }
+}
+
+variable "product_cloudfront_distributions" {
+  description = "Additional product CloudFront distributions (name => ARN) checked hourly by ota_controller for an ACTIVE CloudFront Free flat-rate plan (e.g. gateway-web, slot 3 of 3)."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.product_cloudfront_distributions :
+      k != "" && !contains(["firmware", "portal"], k) && can(regex("^arn:aws:cloudfront::[0-9]{12}:distribution/[A-Z0-9]+$", v))
+    ])
+    error_message = "Keys must be non-empty (and not 'firmware' or 'portal'), and values must be CloudFront distribution ARNs."
+  }
+}
